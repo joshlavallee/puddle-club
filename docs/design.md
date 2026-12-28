@@ -9,6 +9,9 @@ Its name, creatures, art, words and questions are all our own. No other game's a
 - **Lobby**: your creature wanders among the others and picks a game from the open rooms.
 - **Thin Ice**: true or false for up to 32. Run to one half of the ice; the wrong half cracks. Last one dry wins.
 - **Hot Air**: a typing race for 8. Typing lifts the balloon, mistakes let air out.
+- **Odd Duck**: one creature in a crowd differs. Up to 12 race to spot it; quicker is worth more.
+- **Lantern Song**: five lanterns play a growing tune to repeat. Up to 8, with two candles each to lose.
+- **Sound**: made from simple waves, worked out from how the game changed (`src/ui/cues.ts`).
 - **Brain score**: rises and falls with answers. Wins earn coins.
 - Works with a keyboard, a mouse or a thumb.
 

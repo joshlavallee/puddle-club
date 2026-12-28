@@ -90,14 +90,6 @@ function drawInFront({ pen, weight, palette }: Ink, look: CreatureLook) {
       ellipse(pen, tipX, -1.21, 0.055, 0.055)
       paint(pen, palette.light, palette.line, weight)
     }
-  } else if (look.body === 'duckling') {
-    pen.beginPath()
-    traceSmooth(pen, [[0.26, -0.735], [0.42, -0.73], [0.53, -0.69], [0.53, -0.645], [0.42, -0.6], [0.26, -0.6]])
-    paint(pen, '#f59b2f', shade('#f59b2f', 0.5), weight)
-    pen.beginPath()
-    pen.moveTo(0.3, -0.665)
-    pen.quadraticCurveTo(0.42, -0.645, 0.53, -0.668)
-    paint(pen, null, shade('#f59b2f', 0.5), weight * 0.8)
   } else if (look.body === 'puffer') {
     // Two little lips.
     ellipse(pen, 0.1, -0.41, 0.055, 0.03)
@@ -105,13 +97,21 @@ function drawInFront({ pen, weight, palette }: Ink, look: CreatureLook) {
   }
 }
 
-/** Everything about a creature that stays still: tail, body, clothes and hat. */
+/** What hangs behind a creature and sways a little on its own: a cape, a tail, a shell. */
+const hasBehind = (look: CreatureLook) => look.outfit === 'cape' || look.body === 'newt' || look.body === 'tadpole' || look.body === 'snail'
+function drawBehindLayer(ink: Ink, look: CreatureLook) {
+  ink.pen.lineJoin = ink.pen.lineCap = 'round'
+  if (look.outfit === 'cape') drawOutfitBack(ink, SPECS[look.body], look)
+  if (look.body !== 'puffer') drawBehind(ink, look.body)
+}
+
+/** Everything else about a creature that stays still: body, clothes and hat. */
 function drawStill(ink: Ink, look: CreatureLook) {
   const { pen, weight, palette } = ink
   const spec = SPECS[look.body]
   pen.lineJoin = pen.lineCap = 'round'
-  drawOutfitBack(ink, spec, look)
-  drawBehind(ink, look.body)
+  if (look.outfit !== 'cape') drawOutfitBack(ink, spec, look)
+  if (look.body === 'puffer') drawBehind(ink, look.body)
 
   traceBody(pen, spec)
   paint(pen, palette.body, palette.line, weight)
@@ -138,16 +138,16 @@ function drawStill(ink: Ink, look: CreatureLook) {
 
 // The still picture reaches this far around the feet, in unit space: room for tails, capes and tall hats.
 const STILL = { left: -1.05, top: -1.9, width: 2.1, height: 2.1 }
-const STILL_BUDGET = 9_000_000
+const STILL_BUDGET = 14_000_000
 /** Above this many device pixels tall, a creature is drawn fresh each frame instead: sharper, and rare. */
 const STILL_LIMIT = 210
 const stills = new Map<string, HTMLCanvasElement>()
 let stillPixels = 0
 
-function stillOf(look: CreatureLook, palette: Palette, pixels: number): HTMLCanvasElement {
+function stillOf(look: CreatureLook, palette: Palette, pixels: number, isBehind: boolean): HTMLCanvasElement {
   // Sizes are rounded up to a few steps, so a creature walking into the distance reuses its picture.
   const step = 2 ** (Math.ceil(Math.log2(pixels) * 3) / 3)
-  const key = `${look.body}|${look.colour}|${look.hat}|${look.outfit}|${step.toFixed(1)}`
+  const key = isBehind ? `behind|${look.body}|${look.colour}|${look.outfit === 'cape'}|${step.toFixed(1)}` : `${look.body}|${look.colour}|${look.hat}|${look.outfit}|${step.toFixed(1)}`
   const known = stills.get(key)
   if (known) {
     // Moving it to the end keeps the least recently used at the front.
@@ -159,7 +159,9 @@ function stillOf(look: CreatureLook, palette: Palette, pixels: number): HTMLCanv
   const pen = canvas.getContext('2d') as CanvasRenderingContext2D
   pen.scale(step, step)
   pen.translate(-STILL.left, -STILL.top)
-  drawStill({ pen, weight: Math.max(0.03, 1.15 / step), palette }, look)
+  const ink: Ink = { pen, weight: Math.max(0.03, 1.15 / step), palette }
+  if (isBehind) drawBehindLayer(ink, look)
+  else drawStill(ink, look)
   stills.set(key, canvas)
   stillPixels += canvas.width * canvas.height
   for (const [oldKey, old] of stills) {
@@ -179,6 +181,8 @@ interface Motion {
   stretchX: number
   stretchY: number
   tilt: number
+  /** How far whatever hangs behind has swung, in radians. */
+  sway: number
   /** Where the hands are, relative to the shoulders: [back hand, front hand]. */
   hands: readonly [Point, Point]
   isTyping: boolean
@@ -191,13 +195,13 @@ interface Motion {
   cut: number | null
 }
 
-function motionOf(pose: CreaturePose, phase: number, spec: BodySpec, look: CreatureLook): Motion {
+function motionOf(pose: CreaturePose, phase: number, spec: BodySpec, look: CreatureLook, { isSteady, isCalm }: CreatureOptions): Motion {
   const time = pose.time + phase * 7
   const blinkEvery = 3.1 + phase * 2.3
-  const isBlinking = look.face !== 'dizzy' && time % blinkEvery < (look.face === 'sleepy' ? 0.9 : 0.13)
+  const isBlinking = !isSteady && look.face !== 'dizzy' && time % blinkEvery < (look.face === 'sleepy' ? 0.9 : 0.13)
   const breath = Math.sin(time * 2.3)
   const motion: Motion = {
-    lift: 0, drop: 0, stretchX: 1 - breath * 0.018, stretchY: 1 + breath * 0.024, tilt: 0,
+    lift: 0, drop: 0, stretchX: 1 - breath * 0.018, stretchY: 1 + breath * 0.024, tilt: 0, sway: Math.sin(time * 1.7) * 0.045,
     hands: [[-0.05, 0.17 + breath * 0.01], [0.05, 0.17 + breath * 0.01]], isTyping: false, feetLift: [0, 0],
     eyes: isBlinking ? 'blink' : 'open', mouth: 0, gaze: 0, shadow: 1, cut: null,
   }
@@ -209,18 +213,21 @@ function motionOf(pose: CreaturePose, phase: number, spec: BodySpec, look: Creat
     motion.stretchY = 0.95 + bounce * 0.11
     motion.stretchX = 1.045 - bounce * 0.085
     motion.tilt = 0.07 + swing * 0.05
+    motion.sway = -swing * 0.11
     motion.hands = [[-0.05 - swing * 0.1, 0.16 - Math.abs(swing) * 0.03], [0.05 - swing * 0.1, 0.16 - Math.abs(swing) * 0.03]]
     motion.feetLift = [Math.max(swing, 0) * 0.07, Math.max(-swing, 0) * 0.07]
     motion.shadow = 1 - bounce * 0.15
   } else if (pose.mood === 'cheer') {
-    const hop = (time * 2.3) % 1
-    const air = 4 * hop * (1 - hop)
-    const wave = Math.sin(time * 15)
+    // For anyone who asks for calm, a cheer is a slow, small bounce with the arms held up.
+    const hop = (time * (isCalm ? 1.1 : 2.3)) % 1
+    const air = 4 * hop * (1 - hop) * (isCalm ? 0.22 : 1)
+    const wave = isCalm ? 0 : Math.sin(time * 15)
     motion.lift = air * 0.3
     motion.stretchY = 0.9 + air * 0.2
     motion.stretchX = 1.08 - air * 0.15
     motion.hands = [[-0.15 - wave * 0.03, -0.2 - air * 0.05], [0.15 + wave * 0.03, -0.2 - air * 0.05]]
     motion.feetLift = [air * 0.3, air * 0.3]
+    motion.sway = (0.5 - air) * (isCalm ? 0.1 : 0.2)
     motion.eyes = 'joy'
     motion.mouth = 1
     motion.shadow = 1 - air * 0.4
@@ -250,6 +257,7 @@ function motionOf(pose: CreaturePose, phase: number, spec: BodySpec, look: Creat
     motion.stretchX = 0.95
     motion.tilt = Math.sin(time * 17) * 0.11 * (1 - sinking) - sinking * 0.5
     motion.hands = [[-0.16, -0.17 + flail * 0.07], [0.16, -0.17 - flail * 0.07]]
+    motion.sway = flail * 0.12
     motion.eyes = 'shock'
     motion.mouth = 1
     motion.shadow = 1 - sinking
@@ -345,7 +353,7 @@ function drawFace({ pen, weight, palette }: Ink, spec: BodySpec, look: CreatureL
       paint(pen, `${palette.blush}88`)
     }
   }
-  if (hasBeak) return
+  if (hasBeak) return drawBeak({ pen, weight, palette }, look, motion)
 
   const mouthX = faceX + 0.015
   const mouthY = faceY + 0.13 * scale
@@ -381,6 +389,44 @@ function drawFace({ pen, weight, palette }: Ink, spec: BodySpec, look: CreatureL
   }
 }
 
+const BEAK = '#f59b2f'
+/** A duckling's beak stands in for its mouth, so it takes a shape for each face. Drawn around the middle of its root. */
+function drawBeak({ pen, weight }: Ink, look: CreatureLook, motion: Motion) {
+  const line = shade(BEAK, 0.5)
+  const rootX = 0.27
+  const rootY = -0.668 + motion.gaze
+  // How far the lower bill hangs open, and which way the tip turns: up for glad, down for cross.
+  const isWide = motion.mouth > 0
+  const gape = isWide ? 0.085 : look.face === 'happy' ? 0.05 : look.face === 'starry' ? 0.07 : look.face === 'dizzy' ? 0.03 : 0
+  const turn = isWide ? -0.02 : look.face === 'grumpy' ? 0.05 : look.face === 'sleepy' ? 0.02 : look.face === 'dizzy' ? 0 : -0.025
+  const reach = look.face === 'sleepy' && !isWide ? 0.21 : 0.27
+  if (gape > 0) {
+    // The lower bill, and the inside of the mouth.
+    pen.beginPath()
+    traceSmooth(pen, [[rootX, rootY], [rootX + reach * 0.55, rootY + 0.01], [rootX + reach * 0.86, rootY + gape * 0.75], [rootX + reach * 0.5, rootY + gape + 0.035], [rootX, rootY + gape * 0.8 + 0.03]])
+    paint(pen, shade(BEAK, 0.14), line, weight)
+    pen.beginPath()
+    pen.moveTo(rootX + 0.02, rootY + 0.01)
+    pen.quadraticCurveTo(rootX + reach * 0.45, rootY + gape * 1.1, rootX + reach * 0.74, rootY + gape * 0.5)
+    pen.closePath()
+    paint(pen, shade('#b8405e', 0.3))
+  }
+  if (look.face === 'cheeky' && !isWide) {
+    // A tongue poking out underneath.
+    ellipse(pen, rootX + 0.13, rootY + 0.07, 0.04, 0.05)
+    paint(pen, '#ff7d93', INK, weight * 0.7)
+  }
+  pen.beginPath()
+  traceSmooth(pen, [[rootX - 0.01, rootY - 0.067], [rootX + reach * 0.6, rootY - 0.06 + turn * 0.3], [rootX + reach, rootY - 0.02 + turn], [rootX + reach * 0.98, rootY + 0.022 + turn], [rootX + reach * 0.6, rootY + 0.062 + turn * 0.4], [rootX - 0.01, rootY + 0.065]])
+  paint(pen, BEAK, line, weight)
+  // The line of the mouth along the bill: curling up, turning down, or wobbling.
+  pen.beginPath()
+  pen.moveTo(rootX + 0.03, rootY + 0.012)
+  if (look.face === 'dizzy' && !isWide) pen.bezierCurveTo(rootX + reach * 0.35, rootY - 0.03, rootX + reach * 0.55, rootY + 0.05, rootX + reach * 0.9, rootY + 0.005)
+  else pen.quadraticCurveTo(rootX + reach * 0.55, rootY + 0.03 - turn * 0.9, rootX + reach * 0.93, rootY + 0.002 + turn * 1.3)
+  paint(pen, null, line, weight * 0.9)
+}
+
 /** Stubby arms: a thick line from each shoulder to its hand, outlined by a thicker one underneath. */
 function drawArms({ pen, weight, palette }: Ink, spec: BodySpec, look: CreatureLook, motion: Motion) {
   const span = spanAt(spec, spec.shoulderY)
@@ -405,11 +451,22 @@ function drawArms({ pen, weight, palette }: Ink, spec: BodySpec, look: CreatureL
   }
 }
 
-export const drawCreature: DrawCreature = (pen, look, x, y, size, pose, seed = 0) => {
+export interface CreatureOptions {
+  /** No blinking, so that two faces can be compared at any moment. */
+  isSteady?: boolean
+  /** Gentler movement, for visitors who ask for less motion. */
+  isCalm?: boolean
+}
+const PLAIN: CreatureOptions = {}
+
+export const drawCreature: DrawCreature = (pen, look, x, y, size, pose, seed = 0) => drawCreatureWith(PLAIN, pen, look, x, y, size, pose, seed)
+
+/** `drawCreature`, with a few extra wishes. */
+export function drawCreatureWith(options: CreatureOptions, pen: CanvasRenderingContext2D, look: CreatureLook, x: number, y: number, size: number, pose: CreaturePose, seed = 0) {
   const spec = SPECS[look.body]
   const palette = paletteOf(look.colour)
   const phase = seed - Math.floor(seed)
-  const motion = motionOf(pose, phase, spec, look)
+  const motion = motionOf(pose, phase, spec, look, options)
   const pixels = size * pixelScale(pen)
   const ink: Ink = { pen, weight: Math.max(0.03, 1.15 / Math.max(pixels, 1)), palette }
   const isSwimming = pose.mood === 'swim'
@@ -443,8 +500,18 @@ export const drawCreature: DrawCreature = (pen, look, x, y, size, pose, seed = 0
   pen.translate(0, motion.drop - motion.lift)
   pen.rotate(motion.tilt)
   pen.scale(motion.stretchX, motion.stretchY)
+  if (hasBehind(look)) {
+    // Tails, shells and capes swing a touch behind the body, from where they join it.
+    pen.save()
+    pen.translate(-0.12, -0.3)
+    pen.rotate(motion.sway)
+    pen.translate(0.12, 0.3)
+    if (pixels > STILL_LIMIT) drawBehindLayer(ink, look)
+    else pen.drawImage(stillOf(look, palette, pixels, true), STILL.left, STILL.top, STILL.width, STILL.height)
+    pen.restore()
+  }
   if (pixels > STILL_LIMIT) drawStill(ink, look)
-  else pen.drawImage(stillOf(look, palette, pixels), STILL.left, STILL.top, STILL.width, STILL.height)
+  else pen.drawImage(stillOf(look, palette, pixels, false), STILL.left, STILL.top, STILL.width, STILL.height)
   drawFace(ink, spec, look, motion, pose.time + phase * 7)
   drawArms(ink, spec, look, motion)
   pen.restore()

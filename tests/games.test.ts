@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { FIRST_LOOK, isLook, randomLook } from '../src/game/creature.ts'
+import { GAMES, type GameId } from '../src/game/games.ts'
 import { hotAir, CLOUDS, READY_SECONDS } from '../src/game/hotAir.ts'
+import { CANDLES, lanternSong, LANTERNS } from '../src/game/lanternSong.ts'
+import { DAZE_SECONDS, oddDuck, ODD_ROUNDS } from '../src/game/oddDuck.ts'
 import { PHRASES } from '../src/game/phrases.ts'
 import { brainChange, coinsFor, HIGHEST_BRAIN, LOWEST_BRAIN, typingBrainChange } from '../src/game/progress.ts'
 import { QUESTIONS } from '../src/game/questions.ts'
@@ -103,15 +106,71 @@ describe('Hot Air', () => {
   })
 })
 
+describe('Odd Duck', () => {
+  it('always has exactly one odd one out, and tells nobody which until the reveal', () => {
+    const random = createRandom(2)
+    const state = oddDuck.create(seats(2), random)
+    const seen = new Set<number>()
+    while (!oddDuck.placings(state)) {
+      if (state.phase === 'look' && !seen.has(state.round)) {
+        seen.add(state.round)
+        const looks = state.crowd.map((look) => JSON.stringify(look))
+        expect(looks.filter((look) => look === looks[state.odd])).toHaveLength(1)
+        expect(new Set(looks).size).toBe(2)
+        expect(oddDuck.view(state).odd).toBeNull()
+      }
+      oddDuck.tick(state, TICK_SECONDS, random)
+    }
+    expect(seen.size).toBe(ODD_ROUNDS)
+  })
+  it('pays for speed and dazes wrong guesses', () => {
+    const random = createRandom(3)
+    const state = oddDuck.create(seats(2), random)
+    while (state.phase === 'ready') oddDuck.tick(state, TICK_SECONDS, random)
+    oddDuck.input(state, 'p1', { cell: (state.odd + 1) % state.crowd.length })
+    oddDuck.input(state, 'p1', { cell: state.odd })
+    expect(state.players[1]).toMatchObject({ wrong: 1, foundAt: null, score: 0 })
+    oddDuck.input(state, 'p0', { cell: state.odd })
+    for (let time = 0; time <= DAZE_SECONDS; time += TICK_SECONDS) oddDuck.tick(state, TICK_SECONDS, random)
+    oddDuck.input(state, 'p1', { cell: state.odd })
+    expect(state.players[0]!.score).toBeGreaterThan(state.players[1]!.score)
+    expect(state.players[1]!.score).toBeGreaterThan(0)
+  })
+})
+
+describe('Lantern Song', () => {
+  it('never sends the tune ahead, takes a candle for a slip, and rewards a clean round', () => {
+    const random = createRandom(6)
+    const state = lanternSong.create(seats(2), random)
+    const until = (phase: string) => { while (state.phase !== phase) lanternSong.tick(state, TICK_SECONDS, random) }
+    until('listen')
+    const heard: number[] = []
+    while (state.phase === 'listen') {
+      const { note } = lanternSong.view(state)
+      if (note && note.step === heard.length) heard.push(note.lantern)
+      lanternSong.tick(state, TICK_SECONDS, random)
+    }
+    expect(heard).toEqual(state.tune)
+    expect(lanternSong.view(state)).not.toHaveProperty('tune')
+    for (const lantern of heard) lanternSong.input(state, 'p0', { lantern })
+    lanternSong.input(state, 'p1', { lantern: (heard[0]! + 1) % LANTERNS })
+    expect(state.players.map(({ result, candles }) => [result, candles])).toEqual([['right', CANDLES], ['wrong', CANDLES - 1]])
+    until('reveal'); until('listen')
+    expect(state.tune).toHaveLength(heard.length + 1)
+    until('over')
+    expect(lanternSong.placings(state)?.every(({ place }) => place === 1)).toBe(false)
+  })
+})
+
 describe('rooms full of bots', () => {
-  const playOut = (gameId: 'thin-ice' | 'hot-air', seed: number) => {
+  const playOut = (gameId: GameId, seed: number) => {
     const room = createRoom({ gameId, player: me, seed })
     let ticks = 0
     while (!room.placings() && ticks < 10_000) { room.advance(); ticks += 1 }
     return { room, seconds: ticks * TICK_SECONDS, placings: room.placings() }
   }
   it('always finishes, places everyone, and lasts a sensible time', () => {
-    for (const gameId of ['thin-ice', 'hot-air'] as const) {
+    for (const gameId of Object.keys(GAMES) as GameId[]) {
       const lengths = Array.from({ length: 40 }, (_, seed) => {
         const { room, seconds, placings } = playOut(gameId, seed)
         expect(placings).toHaveLength(room.seats.length)
@@ -120,7 +179,6 @@ describe('rooms full of bots', () => {
       }).sort((first, second) => first - second)
       expect(lengths[0]).toBeGreaterThan(20)
       expect(lengths.at(-1)).toBeLessThan(ICE_ROUNDS * 13)
-      console.log(gameId, 'seconds: shortest', lengths[0], 'middle', lengths[20], 'longest', lengths.at(-1))
     }
   })
   it('plays the same game from the same seed', () => {

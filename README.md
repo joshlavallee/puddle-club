@@ -5,12 +5,14 @@ Make a squishy pond creature, wander a floating clubhouse, and play quick, silly
 **Play it: https://joshlavallee.github.io/puddle-club/**
 
 - **Thin Ice**: true or false? Run to one half of the ice before the other half cracks.
+- **Odd Duck**: a crowd of creatures, and one is different. Spot it first.
+- **Lantern Song**: watch the lanterns play a tune, then play it back. It grows every round.
 - **Hot Air**: a typing race. Every letter lifts your balloon, and every mistake lets air out.
 
 Everyone else in the room is a bot for now. The rules are kept apart from the screens so they can move to a
 multiplayer server later; see [the design](docs/design.md).
 
-All the creatures, scenes, words and questions are original and drawn in code.
+All the creatures, scenes, words and questions are original. The pictures are drawn and the sounds made in code, so there is nothing to download.
 
 ## Working on it
 

@@ -1,7 +1,7 @@
 import { CLOUDS, type AirView } from '../game/hotAir.ts'
 import { createRandom } from '../game/random.ts'
 import type { Seat } from '../game/rules.ts'
-import { drawCreature } from './creature.ts'
+import { drawCreatureWith } from './creature.ts'
 import { createSpecks, drawPlayerArrow, drawTags, paintReeds, paintShore, paintSky, paintWater, type Tag } from './scenery.ts'
 import {
   FONT, INK, LANTERN, TAU, clamp, createLayer, createStamps, drawLayer, drawStamp, easeOut, ellipse, follow, hashText, lerp, paint, pixelScale, shade,
@@ -10,11 +10,25 @@ import {
 import type { Mood, Scene } from './types.ts'
 
 /** Where everything sits for one canvas size. `unit` is the radius of a balloon. */
-interface Layout { width: number; height: number; horizon: number; waterY: number; cloudY: number; unit: number; spacing: number }
+interface Layout {
+  width: number; height: number; horizon: number; waterY: number; cloudY: number; unit: number; spacing: number
+  /** On a narrow screen the balloons overlap in two rows, near and far, and are squatter, so the pilots stay big. */
+  isPacked: boolean
+  /** How tall the envelope is drawn: 1 is full height. */
+  squat: number
+}
 function layoutOf(width: number, height: number): Layout {
-  // Small enough for eight side by side on a phone, and for a whole balloon to fit above the cloud bank.
-  const unit = Math.min((width / 8.2) * 0.43, height * 0.061)
-  return { width, height, unit, horizon: height * 0.64, waterY: height * 0.72, cloudY: Math.max(height * 0.2, unit * 3.8 * OWN_SCALE + 5), spacing: Math.min(width / 8, unit * 3.9) }
+  // Side by side, a whole balloon fits above the cloud bank. If that would make the pilots tiny, pack them instead.
+  const roomy = Math.min((width / 8.2) * 0.43, height * 0.059)
+  const isPacked = roomy * PILOT < 32
+  const unit = isPacked ? 32 / PILOT : roomy
+  const squat = isPacked ? 0.8 : 1
+  const tallest = unit * topOf(squat) * OWN_SCALE
+  return {
+    width, height, unit, isPacked, squat, horizon: height * 0.64, waterY: height * 0.72,
+    // When packed, the top of a balloon that has arrived pokes off the canvas, to leave more sky to climb through.
+    cloudY: Math.max(height * 0.2, isPacked ? tallest * 0.7 : tallest + 5), spacing: Math.min(width / 8, unit * 3.9),
+  }
 }
 
 /** The player's own balloon is a little bigger than the rest. */
@@ -22,8 +36,13 @@ const OWN_SCALE = 1.16
 
 // A balloon is drawn in units of its radius, with (0, 0) at the bottom of the basket.
 const ENVELOPE: readonly Point[] = [[0, -3.8], [0.62, -3.66], [0.97, -3.2], [1, -2.72], [0.8, -2.2], [0.46, -1.76], [0.3, -1.5], [-0.3, -1.5], [-0.46, -1.76], [-0.8, -2.2], [-1, -2.72], [-0.97, -3.2], [-0.62, -3.66]]
-const BOX = { left: -1.3, top: -4, width: 2.6, height: 4.2 }
-const RIM = -0.5
+const BOX = { left: -1.3, top: -4.15, width: 2.6, height: 4.35 }
+/** The basket is shallow, so the pilot shows from the waist up; the ropes are long, to clear the tallest hat. */
+const RIM = -0.3
+const MOUTH = -1.64
+const PILOT = 0.86
+/** How far above the basket's foot the top of the envelope is, in units. */
+const topOf = (squat: number) => -MOUTH + 2.3 * squat
 
 type Pattern = (pen: CanvasRenderingContext2D, accent: string, other: string) => void
 /** Eight balloons, each its own colour and pattern. The pattern is painted inside the envelope's outline. */
@@ -118,20 +137,24 @@ const BALLOONS: readonly { base: string; accent: string; other: string; pattern:
 
 const WICKER = '#b9803f'
 /** The envelope, ropes and the inside of the basket: everything that goes behind the pilot. */
-function paintBalloon(pen: CanvasRenderingContext2D, index: number, weight: number) {
+function paintBalloon(pen: CanvasRenderingContext2D, index: number, weight: number, squat: number) {
   const { base, accent, other, pattern } = BALLOONS[index % BALLOONS.length] as (typeof BALLOONS)[number]
   const line = shade(base, 0.55)
   pen.beginPath()
   for (const side of [-1, 1]) {
     pen.moveTo(side * 0.4, RIM)
-    pen.lineTo(side * 0.27, -1.5)
+    pen.lineTo(side * 0.27, MOUTH)
     pen.moveTo(side * 0.14, RIM)
-    pen.lineTo(side * 0.1, -1.5)
+    pen.lineTo(side * 0.1, MOUTH)
   }
   paint(pen, null, shade(WICKER, 0.45), weight * 0.9)
   pen.beginPath()
-  pen.roundRect(-0.45, RIM - 0.02, 0.9, 0.36, 0.06)
+  pen.roundRect(-0.45, RIM - 0.02, 0.9, 0.26, 0.06)
   paint(pen, shade(WICKER, 0.55))
+  // The envelope is drawn with its mouth at -1.5, then lifted onto the ropes and squashed if need be.
+  pen.translate(0, MOUTH)
+  pen.scale(1, squat)
+  pen.translate(0, 1.5)
 
   const outline = () => {
     pen.beginPath()
@@ -186,7 +209,7 @@ function paintBasket(pen: CanvasRenderingContext2D, weight: number) {
     pen.moveTo(weave * 0.11, RIM)
     pen.lineTo(weave * 0.11 * 0.85, 0)
   }
-  for (const rowY of [-0.33, -0.17]) {
+  for (const rowY of [-0.2, -0.1]) {
     pen.moveTo(-0.5, rowY)
     pen.lineTo(0.5, rowY)
   }
@@ -276,11 +299,22 @@ export function createAirScene(): Scene<AirView> {
       }
 
       const tags: Tag[] = []
+      const options = { isCalm }
       const arrivals = view.players.filter((player) => player.arrivedAt !== null).map((player) => player.arrivedAt as number).sort((first, second) => first - second)
       let own: { x: number; top: number; size: number } | null = null
       // The player's own balloon is drawn last, so it is always in front.
-      const order = view.players.map((player, index) => ({ player, index })).sort((first, second) => Number(first.player.id === playerId) - Number(second.player.id === playerId))
-      for (const { player, index } of order) {
+      // When packed, every other balloon hangs back a row: those are drawn first.
+      const ownIndex = Math.max(view.players.findIndex(({ id }) => id === playerId), 0)
+      const depthOf = (id: string, index: number) => (id === playerId ? 2 : !layout.isPacked || (index - ownIndex) % 2 === 0 ? 1 : 0)
+      // Balloons that have landed sit in the cloud bank; those still flying pass in front of it.
+      const order = view.players.map((player, index) => ({ player, index, depth: depthOf(player.id, index) + (player.arrivedAt === null ? 10 : 0) })).sort((first, second) => first.depth - second.depth)
+      let hasWisps = false
+      const drawWisps = () => {
+        hasWisps = true
+        drawLayer(pen, wisps(width, unit * 1.7, scale), 0, cloudY - unit * 0.5)
+      }
+      for (const { player, index, depth } of order) {
+        if (depth >= 10 && !hasWisps) drawWisps()
         const seat = seatOf.get(player.id)
         if (!seat) continue
         const isPlayer = player.id === playerId
@@ -294,7 +328,8 @@ export function createAirScene(): Scene<AirView> {
           flyers.set(player.id, flyer)
         }
         flyer.height = follow(flyer.height, player.height, 9, delta)
-        const size = unit * (isPlayer ? OWN_SCALE : 1)
+        const isNear = !layout.isPacked || (index - ownIndex) % 2 === 0
+        const size = unit * (isPlayer ? OWN_SCALE : isNear ? 1.06 : 1)
         const sway = isCalm ? 0 : Math.sin(time * 0.9 + flyer.seed * 20)
         const middle = width / 2 + (index - (view.players.length - 1) / 2) * spacing
         const x = middle + sway * unit * 0.07
@@ -306,31 +341,31 @@ export function createAirScene(): Scene<AirView> {
         if (player.leaks > flyer.leaks) {
           flyer.puffedAt = time
           const towards = flyer.seed > 0.5 ? 1 : -1
-          specks.puff(x + towards * size * 0.9, footY - size * 2.6, size, towards)
+          specks.puff(x + towards * size * 0.9, footY - size * (topOf(layout.squat) - 1.2 * layout.squat), size, towards)
         }
         flyer.leaks = player.leaks
         if (player.splashedAt !== null && flyer.sunkAt === null) {
           flyer.sunkAt = time
-          specks.splash(x, waterY, size * 1.7)
+          specks.splash(x, waterY, size * 1.7, isCalm)
         }
         if (player.arrivedAt !== null && flyer.landedAt === null) {
           flyer.landedAt = time
-          specks.sparks(x, cloudY - size * 1.2, size)
+          specks.sparks(x, cloudY - size * 1.2, size, isCalm)
         }
         if (player.splashedAt === null) flyer.sunkAt = null
         if (player.arrivedAt === null) flyer.landedAt = null
 
-        const key = `${index % BALLOONS.length}|${Math.round(size * scale)}`
+        const key = `${index % BALLOONS.length}|${Math.round(size * scale)}|${layout.squat}`
         const box = { left: BOX.left * size, top: BOX.top * size, width: BOX.width * size, height: BOX.height * size }
         const balloon = stamps.get(`back|${key}`, box, scale, (stamp) => {
           stamp.scale(size, size)
-          paintBalloon(stamp, index, weight)
+          paintBalloon(stamp, index, weight, layout.squat)
         })
-        const basket = stamps.get(`front|${Math.round(size * scale)}`, { left: -0.6 * size, top: -0.62 * size, width: 1.2 * size, height: 0.7 * size }, scale, (stamp) => {
+        const basket = stamps.get(`front|${Math.round(size * scale)}`, { left: -0.6 * size, top: -0.45 * size, width: 1.2 * size, height: 0.55 * size }, scale, (stamp) => {
           stamp.scale(size, size)
           paintBasket(stamp, weight)
         })
-        const pilotSize = size * 0.86
+        const pilotSize = size * PILOT
         const tipsTo = index < view.players.length / 2 ? 1 : -1
 
         if (flyer.sunkAt !== null) {
@@ -347,7 +382,7 @@ export function createAirScene(): Scene<AirView> {
           drawStamp(pen, basket)
           pen.restore()
           const pilotX = x - tipsTo * size * 0.75 * sunk
-          drawCreature(pen, seat.look, pilotX, waterY + size * 0.12, pilotSize, { mood: 'swim', time, facing: tipsTo === 1 ? -1 : 1 }, flyer.seed)
+          drawCreatureWith(options, pen, seat.look, pilotX, waterY + size * 0.12, pilotSize, { mood: 'swim', time, facing: tipsTo === 1 ? -1 : 1 }, flyer.seed)
           if (isPlayer) own = { x: pilotX, top: waterY - pilotSize * 0.9, size }
           tags.push({ name: seat.name, x: pilotX, y: waterY + size * 0.3, isPlayer })
           continue
@@ -362,11 +397,12 @@ export function createAirScene(): Scene<AirView> {
         pen.rotate(sway * 0.03 + (isCalm ? 0 : Math.sin(time * 40) * 0.04 * jolt))
         if (isPlayer) {
           // A lantern glow behind the player's own balloon.
-          const glow = pen.createRadialGradient(0, -size * 2.7, size * 0.6, 0, -size * 2.7, size * 2)
+          const middle = -size * (topOf(layout.squat) - 1.1 * layout.squat)
+          const glow = pen.createRadialGradient(0, middle, size * 0.6, 0, middle, size * 2)
           glow.addColorStop(0, 'rgba(255,221,130,0.55)')
           glow.addColorStop(1, 'rgba(255,221,130,0)')
           pen.fillStyle = glow
-          pen.fillRect(-size * 2, -size * 4.8, size * 4, size * 4.2)
+          pen.fillRect(-size * 2, middle - size * 2, size * 4, size * 4)
         }
         pen.save()
         pen.scale(1 - jolt * 0.07, 1 + jolt * 0.03)
@@ -374,6 +410,9 @@ export function createAirScene(): Scene<AirView> {
         if (isPlayer) {
           // And a bright edge around it.
           pen.scale(size, size)
+          pen.translate(0, MOUTH)
+          pen.scale(1, layout.squat)
+          pen.translate(0, 1.5)
           pen.beginPath()
           traceSmooth(pen, ENVELOPE)
           paint(pen, null, LANTERN, Math.max(0.05, 2 / size))
@@ -385,30 +424,31 @@ export function createAirScene(): Scene<AirView> {
           const flicker = isCalm ? 1 : 0.85 + Math.sin(time * 50 + flyer.seed * 9) * 0.15
           for (const [colour, reach] of [['#ff9a3c', 1], ['#fff1a8', 0.55]] as const) {
             pen.beginPath()
-            pen.moveTo(-size * 0.11 * reach, -size * 1.3)
-            pen.quadraticCurveTo(-size * 0.13 * reach, -size * (1.42 + 0.1 * reach), 0, -size * (1.3 + 0.36 * reach * burn * flicker))
-            pen.quadraticCurveTo(size * 0.13 * reach, -size * (1.42 + 0.1 * reach), size * 0.11 * reach, -size * 1.3)
+            const foot = -MOUTH - 0.08
+            pen.moveTo(-size * 0.1 * reach, -size * foot)
+            pen.quadraticCurveTo(-size * 0.12 * reach, -size * (foot + 0.1 + 0.1 * reach), 0, -size * (foot + 0.34 * reach * burn * flicker))
+            pen.quadraticCurveTo(size * 0.12 * reach, -size * (foot + 0.1 + 0.1 * reach), size * 0.1 * reach, -size * foot)
             pen.closePath()
             paint(pen, colour)
           }
         }
         const mood: Mood = flyer.landedAt !== null ? 'cheer' : view.phase === 'flying' ? 'type' : 'idle'
-        drawCreature(pen, seat.look, 0, -size * 0.3, pilotSize, { mood, time, facing: tipsTo }, flyer.seed)
+        drawCreatureWith(options, pen, seat.look, 0, -size * 0.1, pilotSize, { mood, time, facing: tipsTo }, flyer.seed)
         drawStamp(pen, basket)
         if (flyer.landedAt !== null) {
           // A rosette on the basket shows the order they reached the clouds.
           const place = arrivals.indexOf(player.arrivedAt as number) + 1
-          const radius = Math.max(size * 0.26, 7) * (0.4 + 0.6 * easeOut(landed))
-          ellipse(pen, 0, -size * 0.36, radius, radius)
+          const radius = Math.max(size * 0.2, 7) * (0.4 + 0.6 * easeOut(landed))
+          ellipse(pen, 0, -size * 0.2, radius, radius)
           paint(pen, LANTERN, INK, Math.max(radius * 0.14, 1))
           pen.font = `${Math.round(radius * 1.3)}px ${FONT}`
           pen.textAlign = 'center'
           pen.textBaseline = 'middle'
           pen.fillStyle = INK
-          pen.fillText(String(place), 0, -size * 0.36 + radius * 0.08)
+          pen.fillText(String(place), 0, -size * 0.2 + radius * 0.08)
         }
         pen.restore()
-        if (isPlayer) own = { x, top: footY - size * 3.95, size }
+        if (isPlayer) own = { x, top: footY - size * (topOf(layout.squat) + 0.12), size }
         tags.push({ name: seat.name, x, y: footY + size * 0.12, isPlayer })
       }
       if (flyers.size > view.players.length) {
@@ -416,8 +456,7 @@ export function createAirScene(): Scene<AirView> {
         for (const id of flyers.keys()) if (!flying.has(id)) flyers.delete(id)
       }
 
-      // Near wisps of cloud, over the baskets that have landed.
-      drawLayer(pen, wisps(width, unit * 1.7, scale), 0, cloudY - unit * 0.5)
+      if (!hasWisps) drawWisps()
       specks.draw(pen, delta)
       drawTags(pen, tags, clamp(unit * 0.3, 9.5, 13), width)
       // The arrow only where there is sky above the balloon for it.

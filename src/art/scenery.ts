@@ -122,14 +122,14 @@ export function createSpecks() {
     if (specks.length < 420) specks.push(speck)
   }
   return {
-    /** Water thrown up from (`x`, `y`), with rings spreading on the surface. */
-    splash(x: number, y: number, size: number) {
-      for (let drop = 0; drop < 9; drop += 1) {
+    /** Water thrown up from (`x`, `y`), with rings spreading on the surface. When calm: a ring and a few low drops. */
+    splash(x: number, y: number, size: number, isCalm = false) {
+      for (let drop = 0; drop < (isCalm ? 3 : 9); drop += 1) {
         const angle = -Math.PI / 2 + (random() - 0.5) * 1.9
-        const speed = size * (2.2 + random() * 2.6)
+        const speed = size * (2.2 + random() * 2.6) * (isCalm ? 0.45 : 1)
         add({ kind: 'drop', x: x + (random() - 0.5) * size * 0.4, y, speedX: Math.cos(angle) * speed * 0.6, speedY: Math.sin(angle) * speed, age: 0, life: 0.55 + random() * 0.35, size: size * (0.05 + random() * 0.07), colour: '#e6f8fb', floor: y })
       }
-      for (let ring = 0; ring < 2; ring += 1) add({ kind: 'ring', x, y, speedX: 0, speedY: 0, age: -ring * 0.18, life: 0.9, size: size * 0.5, colour: '#e6f8fb', floor: y })
+      for (let ring = 0; ring < (isCalm ? 1 : 2); ring += 1) add({ kind: 'ring', x, y, speedX: 0, speedY: 0, age: -ring * 0.18, life: 0.9, size: size * 0.5, colour: '#e6f8fb', floor: y })
     },
     ring(x: number, y: number, size: number) {
       add({ kind: 'ring', x, y, speedX: 0, speedY: 0, age: 0, life: 1.1, size, colour: '#e6f8fb', floor: y })
@@ -140,10 +140,11 @@ export function createSpecks() {
         add({ kind: 'puff', x, y: y + (random() - 0.5) * size * 0.3, speedX: towards * size * (1.4 + random() * 1.8), speedY: -size * (0.2 + random() * 0.9), age: -cloud * 0.03, life: 0.7 + random() * 0.4, size: size * (0.16 + random() * 0.16), colour, floor: Infinity })
       }
     },
-    sparks(x: number, y: number, size: number) {
-      for (let spark = 0; spark < 10; spark += 1) {
+    sparks(x: number, y: number, size: number, isCalm = false) {
+      const speed = size * (isCalm ? 0.8 : 2.2)
+      for (let spark = 0; spark < (isCalm ? 4 : 10); spark += 1) {
         const angle = random() * TAU
-        add({ kind: 'spark', x, y, speedX: Math.cos(angle) * size * 2.2, speedY: Math.sin(angle) * size * 2.2 - size, age: 0, life: 0.6 + random() * 0.5, size: size * (0.07 + random() * 0.07), colour: spark % 2 === 0 ? LANTERN : '#fff4d6', floor: Infinity })
+        add({ kind: 'spark', x, y, speedX: Math.cos(angle) * speed, speedY: Math.sin(angle) * speed - speed * 0.45, age: 0, life: 0.6 + random() * 0.5, size: size * (0.07 + random() * 0.07), colour: spark % 2 === 0 ? LANTERN : '#fff4d6', floor: Infinity })
       }
     },
     draw(pen: CanvasRenderingContext2D, delta: number) {
@@ -226,4 +227,22 @@ export function drawPlayerArrow(pen: CanvasRenderingContext2D, x: number, y: num
   pen.closePath()
   pen.lineJoin = 'round'
   paint(pen, LANTERN, INK, Math.max(size * 0.1, 1.5))
+}
+
+/** A tick or a cross in a round badge. */
+export function drawBadge(pen: CanvasRenderingContext2D, badgeX: number, badgeY: number, radius: number, isRight: boolean) {
+  ellipse(pen, badgeX, badgeY, radius, radius)
+  paint(pen, isRight ? '#2fae82' : '#e0577c', INK, Math.max(radius * 0.12, 1.2))
+  pen.beginPath()
+  if (isRight) {
+    pen.moveTo(badgeX - radius * 0.48, badgeY + radius * 0.02)
+    pen.lineTo(badgeX - radius * 0.14, badgeY + radius * 0.36)
+    pen.lineTo(badgeX + radius * 0.5, badgeY - radius * 0.36)
+  } else {
+    pen.moveTo(badgeX - radius * 0.38, badgeY - radius * 0.38)
+    pen.lineTo(badgeX + radius * 0.38, badgeY + radius * 0.38)
+    pen.moveTo(badgeX + radius * 0.38, badgeY - radius * 0.38)
+    pen.lineTo(badgeX - radius * 0.38, badgeY + radius * 0.38)
+  }
+  paint(pen, null, '#ffffff', radius * 0.26)
 }

@@ -1,7 +1,7 @@
 import { createRandom } from '../game/random.ts'
 import type { Seat } from '../game/rules.ts'
 import type { IceView } from '../game/thinIce.ts'
-import { drawCreature } from './creature.ts'
+import { drawCreatureWith } from './creature.ts'
 import { createSpecks, drawPlayerArrow, drawPlayerRing, drawTags, paintLilyPad, paintReeds, paintShore, paintSky, paintWater, type Tag } from './scenery.ts'
 import {
   FONT, clamp, createGlides, createLayer, drawLayer, easeIn, fromFloor, hashText, lerp, onFloor, paint, pixelScale, smoothStep, tracePolygon,
@@ -14,7 +14,7 @@ interface Layout { width: number; height: number; floor: Floor; horizon: number;
 function layoutOf(width: number, height: number): Layout {
   const nearHalf = Math.min(width * 0.47, height * 0.86)
   return {
-    width, height, horizon: height * 0.27, size: clamp(nearHalf * 0.105, 28, 70), thick: clamp(height * 0.028, 10, 24),
+    width, height, horizon: height * 0.27, size: clamp(nearHalf * 0.105, 24, 70), thick: clamp(height * 0.028, 10, 24),
     floor: { centre: width / 2, farY: height * 0.34, nearY: height * 0.8, farHalf: nearHalf * 0.8, nearHalf },
   }
 }
@@ -406,6 +406,8 @@ export function createIceScene(): IceScene {
       const columns = Math.ceil(view.players.length / rows)
       const swimSize = size * 0.88
       const seen = new Set<string>()
+      // In a crowd only the player is named; everyone is once ten or fewer are still dry.
+      const isNamed = view.players.filter((player) => !player.isOut).length <= 10
       view.players.forEach((player, index) => {
         const seat = seatOf.get(player.id)
         if (!seat) return
@@ -433,7 +435,7 @@ export function createIceScene(): IceScene {
           const progress = (time - actor.fallAt) / FALL_SECONDS
           if (progress >= 0.62 && !actor.hasSplashed) {
             actor.hasSplashed = true
-            specks.splash(spot.x, spot.y, size * spot.scale)
+            specks.splash(spot.x, spot.y, size * spot.scale, isCalm)
           }
           if (progress < 1) {
             drawn.push({ ...common, x: spot.x, y: spot.y, size: size * spot.scale, mood: progress > 0 ? 'fall' : 'idle', progress: clamp(progress, 0, 1) })
@@ -465,7 +467,7 @@ export function createIceScene(): IceScene {
         const isRight = broken !== null && !broken.isMercy && Math.sign(glide.x) !== broken.side
         const isCheering = view.phase === 'over' || (view.phase === 'reveal' && isRight && since > 0.5)
         drawn.push({ ...common, x: spot.x, y: spot.y, size: size * spot.scale, mood: isCheering ? 'cheer' : glide.isMoving ? 'walk' : 'idle', progress: 0 })
-        tags.push({ name: seat.name, x: spot.x, y: spot.y + size * 0.13, isPlayer })
+        if (isPlayer || isNamed) tags.push({ name: seat.name, x: spot.x, y: spot.y + size * 0.13, isPlayer })
       })
       if (seen.size !== actors.size) {
         for (const id of actors.keys()) if (!seen.has(id)) actors.delete(id)
@@ -476,8 +478,13 @@ export function createIceScene(): IceScene {
       drawn.sort((first, second) => first.y - second.y)
       const own = drawn.find(({ isPlayer }) => isPlayer)
       if (own && own.mood !== 'swim' && own.mood !== 'fall') drawPlayerRing(pen, own.x, own.y, own.size, time, isCalm)
-      for (const { look, x, y, size: shownSize, mood, facing, progress, seed } of drawn) {
-        drawCreature(pen, look, x, y, shownSize, { mood, time, facing, progress }, seed)
+      const options = { isCalm }
+      for (const { look, x, y, size: shownSize, mood, facing, progress, seed, isPlayer } of drawn) {
+        // Anyone standing in front of the player's own creature turns see-through, so it is never hidden.
+        const isInTheWay = own !== undefined && !isPlayer && own.mood !== 'fall' && y > own.y && y - own.y < shownSize * 1.5 && Math.abs(x - own.x) < (shownSize + own.size) * 0.42
+        if (isInTheWay) pen.globalAlpha = 0.3
+        drawCreatureWith(options, pen, look, x, y, shownSize, { mood, time, facing, progress }, seed)
+        if (isInTheWay) pen.globalAlpha = 1
       }
       specks.draw(pen, delta)
       drawTags(pen, tags, clamp(size * 0.21, 10, 13), width)

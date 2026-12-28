@@ -28,7 +28,7 @@ export function HotAirGame({ room, view }: { room: RoomConnection; view: AirView
       <p className="clock" role="timer">{view.phase === 'ready' ? `Take off in ${Math.ceil(view.left)}` : `${Math.ceil(view.left)}s`}</p>
       {/* The label makes the whole panel bring up a phone's keyboard. */}
       <label className="typing">
-        <span className="caption">{own.arrivedAt !== null ? 'You reached the clouds!' : own.splashedAt !== null ? 'Splash! Back in the pond.' : 'Type this to climb'}</span>
+        <span className="caption">{own.arrivedAt !== null ? 'You reached the clouds!' : own.splashedAt !== null ? 'Splash! Back in the pond.' : <><span className="when-ready">Type this to climb</span><span className="when-away">Tap here to start typing</span></>}</span>
         <span className={`line ${isFlying || view.phase === 'ready' ? '' : 'is-idle'}`} key={own.leaks} data-leaked={own.leaks > 0}>
           <b>{phrase.slice(0, own.typed)}</b><mark>{phrase[own.typed]?.replace(' ', '␣')}</mark><span>{phrase.slice(own.typed + 1)}</span>
         </span>

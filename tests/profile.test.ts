@@ -33,4 +33,14 @@ describe('the clubhouse floor', () => {
     expect(lobby.guests[0]!.x).toBeCloseTo(0.96, 1)
     for (const { x, y } of lobby.guests) expect(Math.min(x, y, 1 - x, 1 - y)).toBeGreaterThan(0)
   })
+  it('walks everyone round the furniture, never through it', () => {
+    const table = { x: 0.5, y: 0.4, radius: 0.1 }
+    const lobby = createLobby({ id: 'you', name: 'Pip', look: FIRST_LOOK }, 11, createRandom(4), [table])
+    lobby.walkTo(0.5, 0.1)
+    for (let step = 0; step < 3000; step++) {
+      lobby.tick(1 / 30)
+      for (const { x, y } of lobby.guests) expect(Math.hypot(x - table.x, y - table.y)).toBeGreaterThan(table.radius - 0.001)
+    }
+    expect(lobby.guests[0]!.y).toBeCloseTo(0.1, 1)
+  })
 })

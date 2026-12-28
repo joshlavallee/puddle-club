@@ -13,15 +13,22 @@ import type { LobbyScene } from './types.ts'
 
 /** Something against the back wall: what it is and how far across (0 to 1). */
 interface Fitting { painter: Painter; across: number; isLantern?: boolean; isStove?: boolean; isClock?: boolean; isForward?: boolean; isHung?: boolean }
-/** Something standing out on the floor, sorted in among the guests. `box` is its size in room pixels. */
-interface Prop { name: string; painter: Painter; across: number; depth: number; box: { left: number; top: number; width: number; height: number } }
+/** Something standing out on the floor, sorted in among the guests. `x` and `y` are floor units; `box` is its size in room pixels. */
+interface Prop { name: string; painter: Painter; x: number; y: number; radius: number; box: { left: number; top: number; width: number; height: number } }
 
 /** Where everything sits for one canvas size. `room` scales the furniture's room pixels to the canvas. */
-interface Layout { width: number; height: number; wallY: number; room: number; size: number; floor: Floor; fittings: Fitting[]; props: Prop[] }
+interface Layout { width: number; height: number; wallY: number; room: number; size: number; floor: Floor; fittings: Fitting[]; propScale: number }
 
-const TEA_TABLE = { name: 'tea', painter: paintTeaTable, box: { left: -112, top: -100, width: 224, height: 112 } }
-const FLOOR_LAMP = { name: 'lamp', painter: paintFloorLamp, box: { left: -160, top: -370, width: 350, height: 384 } }
-const CUSHIONS = { name: 'cushions', painter: paintCushions, box: { left: -72, top: -90, width: 144, height: 96 } }
+const PROPS: readonly Prop[] = [
+  { name: 'tea', painter: paintTeaTable, x: 0.2, y: 0.46, radius: 0.09, box: { left: -112, top: -100, width: 224, height: 112 } },
+  { name: 'lamp', painter: paintFloorLamp, x: 0.945, y: 0.44, radius: 0.04, box: { left: -160, top: -370, width: 350, height: 384 } },
+  { name: 'cushions', painter: paintCushions, x: 0.72, y: 0.84, radius: 0.065, box: { left: -72, top: -90, width: 144, height: 96 } },
+]
+/**
+ * Where the floor furniture stands, for the walking code to steer round. `x` and `y` are in floor units,
+ * 0 to 1 across and down, the same at every size of room; `radius` is a share of the floor's width.
+ */
+export const LOBBY_BLOCKS: readonly { x: number; y: number; radius: number }[] = PROPS.map(({ x, y, radius }) => ({ x, y, radius }))
 
 function layoutOf(width: number, height: number): Layout {
   const isWide = width > height * 1.15
@@ -33,7 +40,6 @@ function layoutOf(width: number, height: number): Layout {
   const span = width / room
   const lantern = (across: number, drop: number): Fitting => ({ painter: paintLantern(drop), across, isLantern: true })
   let fittings: Fitting[]
-  let props: Prop[]
   if (span >= 1250) {
     fittings = [
       { painter: paintBoatShelf, across: 0.065 }, { painter: paintArchWindow(2), across: 0.2, isHung: true }, { painter: paintStove, across: 0.34, isStove: true },
@@ -41,22 +47,20 @@ function layoutOf(width: number, height: number): Layout {
       { painter: paintClock, across: 0.66, isClock: true }, { painter: paintArchWindow(3), across: 0.79, isHung: true }, { painter: paintPegs, across: 0.93, isHung: true },
       { painter: paintArmchair, across: 0.925, isForward: true }, lantern(0.27, 62), lantern(0.6, 40), lantern(0.865, 30),
     ]
-    props = [{ ...TEA_TABLE, across: -0.6, depth: 0.5 }, { ...FLOOR_LAMP, across: 0.9, depth: 0.42 }, { ...CUSHIONS, across: 0.42, depth: 0.86 }]
   } else if (span >= 690) {
     fittings = [
       { painter: paintArchWindow(2), across: 0.16, isHung: true }, { painter: paintSideTable, across: 0.16, isForward: true },
       { painter: paintStove, across: 0.4, isStove: true }, { painter: paintPicture(1), across: 0.6, isHung: true }, { painter: paintPicture(2), across: 0.72, isHung: true },
       { painter: paintArmchair, across: 0.66, isForward: true }, { painter: paintClock, across: 0.89, isClock: true }, lantern(0.29, 50), lantern(0.78, 36),
     ]
-    props = [{ ...TEA_TABLE, across: -0.62, depth: 0.45 }, { ...FLOOR_LAMP, across: 0.86, depth: 0.5 }]
   } else {
     fittings = [
       { painter: paintArchWindow(2), across: 0.21, isHung: true }, { painter: paintSideTable, across: 0.2, isForward: true }, { painter: paintStove, across: 0.5, isStove: true },
       { painter: paintArchWindow(3), across: 0.79, isHung: true }, { painter: paintWellies, across: 0.8, isForward: true }, lantern(0.355, 34), lantern(0.645, 52),
     ]
-    props = [{ ...TEA_TABLE, across: -0.56, depth: 0.3 }, { ...CUSHIONS, across: 0.7, depth: 0.62 }]
   }
-  return { width, height, wallY, room, size, floor, fittings, props }
+  // Floor furniture shrinks on a narrow floor, so that it still fits the space the walkers leave round it.
+  return { width, height, wallY, room, size, floor, fittings, propScale: Math.min(room * 0.92, floor.nearHalf * 2 * 0.0014) }
 }
 
 /** The whole room without its guests: wall, ceiling, floor, and everything along the back wall. */
@@ -249,9 +253,9 @@ export function createLobbyScene(): LobbyScene {
 
       const drawn: Drawn[] = []
       const tags: Tag[] = []
-      const propScale = room * 0.92
-      for (const prop of layout.props) {
-        const spot = onFloor(floor, prop.across, prop.depth)
+      const { propScale } = layout
+      for (const prop of PROPS) {
+        const spot = onFloor(floor, prop.x * 2 - 1, prop.y)
         const box = { left: prop.box.left * propScale, top: prop.box.top * propScale, width: prop.box.width * propScale, height: prop.box.height * propScale }
         const stamp = stamps.get(`${prop.name}|${(propScale * scale).toFixed(3)}`, box, scale, (stampPen) => {
           stampPen.scale(propScale, propScale)
@@ -282,7 +286,9 @@ export function createLobbyScene(): LobbyScene {
         if (isPlayer) own = { x: spot.x, y: spot.y, size: shown }
         drawn.push({ y: spot.y + (isPlayer ? 0.01 : 0), draw() {
           if (isPlayer) drawPlayerRing(pen, spot.x, spot.y, shown, time, isCalm)
-          pen.globalAlpha = isCalm ? clamp(age / 0.25, 0, 1) : 1
+          // Anyone standing in front of the player's own creature turns see-through, so it is never hidden.
+          const isInTheWay = own !== null && !isPlayer && spot.y > own.y && spot.y - own.y < shown * 1.5 && Math.abs(spot.x - own.x) < (shown + own.size) * 0.42
+          pen.globalAlpha = (isCalm ? clamp(age / 0.25, 0, 1) : 1) * (isInTheWay ? 0.3 : 1)
           drawCreature(pen, guest.look, spot.x, spot.y, shown, { mood: guest.isWalking ? 'walk' : 'idle', time, facing: guest.facing }, seed)
           pen.globalAlpha = 1
         } })

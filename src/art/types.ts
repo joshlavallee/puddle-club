@@ -1,4 +1,6 @@
 import type { CreatureLook } from '../game/creature.ts'
+import type { SongView } from '../game/lanternSong.ts'
+import type { OddView } from '../game/oddDuck.ts'
 import type { Seat } from '../game/rules.ts'
 import type { IceView } from '../game/thinIce.ts'
 
@@ -44,3 +46,6 @@ export interface LobbyView { guests: LobbyGuest[] }
 export interface LobbyScene extends Scene<LobbyView> {
   toFloor(canvasX: number, canvasY: number, width: number, height: number): { x: number; y: number }
 }
+/** A scene with things to pick. `at` says which one is under a point on the canvas, or null. */
+export interface OddScene extends Scene<OddView> { at(canvasX: number, canvasY: number): number | null }
+export interface SongScene extends Scene<SongView> { at(canvasX: number, canvasY: number): number | null }
