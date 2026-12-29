@@ -9,6 +9,8 @@ Make a squishy pond creature, wander a floating clubhouse, and play quick, silly
 - **Lantern Song**: watch the lanterns play a tune, then play it back. It grows every round.
 - **Hot Air**: a typing race. Every letter lifts your balloon, and every mistake lets air out.
 
+There is also a store with clothes in five rarities, each in its own few styles, and four rooms to meet in. Buying coins is only a mock-up: nothing is charged (`src/game/coinPacks.ts`).
+
 Everyone else in the room is a bot for now. The rules are kept apart from the screens so they can move to a
 multiplayer server later; see [the design](docs/design.md).
 

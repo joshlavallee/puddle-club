@@ -12,6 +12,9 @@ Its name, creatures, art, words and questions are all our own. No other game's a
 - **Odd Duck**: one creature in a crowd differs. Up to 12 race to spot it; quicker is worth more.
 - **Lantern Song**: five lanterns play a growing tune to repeat. Up to 8, with two candles each to lose.
 - **Sound**: made from simple waves, worked out from how the game changed (`src/ui/cues.ts`).
+- **Store**: clothes for four places (hat, glasses, outfit, back), all listed in `src/game/creature.ts` with a price, rarity and styles. Rarer means dearer and fewer styles. One purchase unlocks every style of that item.
+- **Coins for money**: a mock-up. A real version needs the server to take payment and hold everyone's coins, because a browser's own save can be edited.
+- **Rooms**: four backdrops in `src/art/rooms/`, chosen in the lobby and saved.
 - **Brain score**: rises and falls with answers. Wins earn coins.
 - Works with a keyboard, a mouse or a thumb.
 

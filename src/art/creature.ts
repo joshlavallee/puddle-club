@@ -1,14 +1,16 @@
 import { COLOURS, type CreatureLook } from '../game/creature.ts'
 import { SPECS, spanAt, traceBody, type BodySpec, type Ink, type Palette } from './bodies.ts'
-import { drawHat, drawTopknot } from './hats.ts'
-import { drawOutfitBack, drawOutfitFront, sleeveOf } from './outfits.ts'
+import { drawBackBehind, drawBackFront, drawBackLive, hasBackBehind, hasBackLive } from './backwear.ts'
+import { drawEyewear } from './eyewear.ts'
+import { drawHat, drawHatLive, drawTopknot } from './hats.ts'
+import { drawOutfitBack, drawOutfitFront, drawOutfitLive, sleeveOf } from './outfits.ts'
 import { INK, TAU, clamp, createCanvas, ellipse, mix, paint, pixelScale, shade, tint, traceSmooth, type Point } from './shared.ts'
 import type { CreaturePose, DrawCreature } from './types.ts'
 
 /**
  * Creatures are drawn in "unit space": feet at (0, 0), the top of the head at y = -1, facing right.
  * Everything that never moves (body, clothes, hat) is kept as a small picture per look and size, and only
- * the face, arms and feet are drawn fresh each frame.
+ * the face, arms, feet, glasses and the moving parts of the rarest clothes are drawn fresh each frame.
  */
 
 const palettes = new Map<string, Palette>()
@@ -98,11 +100,14 @@ function drawInFront({ pen, weight, palette }: Ink, look: CreatureLook) {
 }
 
 /** What hangs behind a creature and sways a little on its own: a cape, a tail, a shell. */
-const hasBehind = (look: CreatureLook) => look.outfit === 'cape' || look.body === 'newt' || look.body === 'tadpole' || look.body === 'snail'
+const hasBehind = (look: CreatureLook) => hasBackBehind(look) || look.body === 'newt' || look.body === 'tadpole' || look.body === 'snail'
 function drawBehindLayer(ink: Ink, look: CreatureLook) {
   ink.pen.lineJoin = ink.pen.lineCap = 'round'
-  if (look.outfit === 'cape') drawOutfitBack(ink, SPECS[look.body], look)
+  // Wings, kites and parasols go behind a tail or shell; a pack or cape sits over it.
+  const isOver = look.back === 'backpack' || look.back === 'cape'
+  if (!isOver) drawBackBehind(ink, SPECS[look.body], look)
   if (look.body !== 'puffer') drawBehind(ink, look.body)
+  if (isOver) drawBackBehind(ink, SPECS[look.body], look)
 }
 
 /** Everything else about a creature that stays still: body, clothes and hat. */
@@ -110,7 +115,7 @@ function drawStill(ink: Ink, look: CreatureLook) {
   const { pen, weight, palette } = ink
   const spec = SPECS[look.body]
   pen.lineJoin = pen.lineCap = 'round'
-  if (look.outfit !== 'cape') drawOutfitBack(ink, spec, look)
+  drawOutfitBack(ink, spec, look)
   if (look.body === 'puffer') drawBehind(ink, look.body)
 
   traceBody(pen, spec)
@@ -131,9 +136,10 @@ function drawStill(ink: Ink, look: CreatureLook) {
   pen.restore()
 
   drawOutfitFront(ink, spec, look)
+  drawBackFront(ink, spec, look)
   drawInFront(ink, look)
   if (look.hat === 'none') drawTopknot(ink, spec, look.body)
-  else drawHat(ink, spec, look.hat)
+  else drawHat(ink, spec, look)
 }
 
 // The still picture reaches this far around the feet, in unit space: room for tails, capes and tall hats.
@@ -147,7 +153,11 @@ let stillPixels = 0
 function stillOf(look: CreatureLook, palette: Palette, pixels: number, isBehind: boolean): HTMLCanvasElement {
   // Sizes are rounded up to a few steps, so a creature walking into the distance reuses its picture.
   const step = 2 ** (Math.ceil(Math.log2(pixels) * 3) / 3)
-  const key = isBehind ? `behind|${look.body}|${look.colour}|${look.outfit === 'cape'}|${step.toFixed(1)}` : `${look.body}|${look.colour}|${look.hat}|${look.outfit}|${step.toFixed(1)}`
+  // Every slot and dye that shows in the picture is part of its name. Glasses are not: they are always drawn live.
+  const { tints } = look
+  const key = isBehind
+    ? `behind|${look.body}|${look.colour}|${look.back}|${tints.back}|${step.toFixed(1)}`
+    : `${look.body}|${look.colour}|${look.hat}|${tints.hat}|${look.outfit}|${tints.outfit}|${look.back}|${tints.back}|${step.toFixed(1)}`
   const known = stills.get(key)
   if (known) {
     // Moving it to the end keeps the least recently used at the front.
@@ -431,7 +441,7 @@ function drawBeak({ pen, weight }: Ink, look: CreatureLook, motion: Motion) {
 function drawArms({ pen, weight, palette }: Ink, spec: BodySpec, look: CreatureLook, motion: Motion) {
   const span = spanAt(spec, spec.shoulderY)
   const thickness = look.body === 'puffer' || look.body === 'duckling' ? 0.12 : 0.095
-  const fill = sleeveOf(look.outfit) ?? (look.body === 'puffer' ? palette.light : palette.body)
+  const fill = sleeveOf(look) ?? (look.body === 'puffer' ? palette.light : palette.body)
   const shoulders = [span.left + 0.035, span.right - 0.035]
   const arms = motion.hands.map(([handX, handY], index) => {
     const shoulderX = shoulders[index] as number
@@ -458,6 +468,12 @@ export interface CreatureOptions {
   isCalm?: boolean
 }
 const PLAIN: CreatureOptions = {}
+let wantsCalm: boolean | null = null
+/** Whether the visitor's device asks for less motion: the answer when nobody says either way. */
+function prefersCalm() {
+  wantsCalm ??= typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  return wantsCalm
+}
 
 export const drawCreature: DrawCreature = (pen, look, x, y, size, pose, seed = 0) => drawCreatureWith(PLAIN, pen, look, x, y, size, pose, seed)
 
@@ -470,6 +486,8 @@ export function drawCreatureWith(options: CreatureOptions, pen: CanvasRenderingC
   const pixels = size * pixelScale(pen)
   const ink: Ink = { pen, weight: Math.max(0.03, 1.15 / Math.max(pixels, 1)), palette }
   const isSwimming = pose.mood === 'swim'
+  const isCalm = options.isCalm ?? prefersCalm()
+  const clock = pose.time + phase * 7
 
   pen.save()
   pen.translate(x, y)
@@ -500,20 +518,26 @@ export function drawCreatureWith(options: CreatureOptions, pen: CanvasRenderingC
   pen.translate(0, motion.drop - motion.lift)
   pen.rotate(motion.tilt)
   pen.scale(motion.stretchX, motion.stretchY)
-  if (hasBehind(look)) {
-    // Tails, shells and capes swing a touch behind the body, from where they join it.
+  const hasStillBehind = hasBehind(look)
+  if (hasStillBehind || hasBackLive(look)) {
+    // Tails, shells, capes and wings swing a touch behind the body, from where they join it.
     pen.save()
     pen.translate(-0.12, -0.3)
     pen.rotate(motion.sway)
     pen.translate(0.12, 0.3)
-    if (pixels > STILL_LIMIT) drawBehindLayer(ink, look)
+    if (!hasStillBehind) drawBackLive(ink, spec, look, clock, isCalm)
+    else if (pixels > STILL_LIMIT) drawBehindLayer(ink, look)
     else pen.drawImage(stillOf(look, palette, pixels, true), STILL.left, STILL.top, STILL.width, STILL.height)
+    if (hasStillBehind) drawBackLive(ink, spec, look, clock, isCalm)
     pen.restore()
   }
   if (pixels > STILL_LIMIT) drawStill(ink, look)
   else pen.drawImage(stillOf(look, palette, pixels, false), STILL.left, STILL.top, STILL.width, STILL.height)
-  drawFace(ink, spec, look, motion, pose.time + phase * 7)
+  drawOutfitLive(ink, spec, look, clock, isCalm)
+  drawFace(ink, spec, look, motion, clock)
+  drawEyewear(ink, spec, look, motion.gaze, clock, isCalm)
   drawArms(ink, spec, look, motion)
+  drawHatLive(ink, spec, look, clock, isCalm)
   pen.restore()
   if (isSwimming) drawRipples(pen, size, pose.time + phase * 7, true)
   pen.restore()

@@ -43,6 +43,7 @@ export interface IceScene extends Scene<IceView> {
 /** A creature pottering about the clubhouse. `x` and `y` run from 0 to 1 across and down the floor. */
 export interface LobbyGuest { id: string; name: string; look: CreatureLook; x: number; y: number; isWalking: boolean; facing: -1 | 1 }
 export interface LobbyView { guests: LobbyGuest[] }
+/** A room for the lobby, made by `createLobbyScene(backdrop)`. `LOBBY_BLOCKS[backdrop]` says where its furniture stands. */
 export interface LobbyScene extends Scene<LobbyView> {
   toFloor(canvasX: number, canvasY: number, width: number, height: number): { x: number; y: number }
 }

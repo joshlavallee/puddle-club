@@ -4,10 +4,10 @@ import { collect, readProfile, rewardFor, type Profile, type Reward } from '../g
 import type { RoomConnection } from '../net/connection.ts'
 import { joinLocalRoom } from '../net/localRoom.ts'
 import { Clubhouse } from './Clubhouse.tsx'
-import { CreatureMaker } from './CreatureMaker.tsx'
 import { cuesFor } from './cues.ts'
 import { GameScreen } from './GameScreen.tsx'
 import { playSound } from './sound.ts'
+import { Store } from './Store.tsx'
 
 const SAVE_KEY = 'puddle-club'
 const PLAYER_ID = 'you'
@@ -21,7 +21,7 @@ const save = (profile: Profile) => {
 
 export function App() {
   const [profile, setProfile] = useState(load)
-  const [screen, setScreen] = useState<'club' | 'maker'>('club')
+  const [screen, setScreen] = useState<'club' | 'store'>('club')
   const [room, setRoom] = useState<RoomConnection | null>(null)
   const [reward, setReward] = useState<Reward | null>(null)
 
@@ -58,9 +58,9 @@ export function App() {
     setReward(null)
   }
 
-  if (!profile.name || screen === 'maker') {
-    return <CreatureMaker profile={profile} onDone={(next) => { if (next.coins < profile.coins) playSound('coin'); update(next); setScreen('club') }} onCancel={profile.name ? () => setScreen('club') : undefined} />
+  if (!profile.name || screen === 'store') {
+    return <Store profile={profile} onSpend={(next) => { playSound('coin'); update(next) }} onDone={(next) => { update(next); setScreen('club') }} />
   }
   if (room) return <GameScreen key={room.view().game + room.seats.map(({ name }) => name).join()} room={room} reward={reward} profile={profile} onAgain={() => play(room.gameId, room.seats.length)} onLeave={leave} />
-  return <Clubhouse key={JSON.stringify(profile.look) + profile.name} profile={profile} onPlay={play} onEdit={() => setScreen('maker')} />
+  return <Clubhouse key={JSON.stringify(profile.look) + profile.name} profile={profile} onPlay={play} onStore={() => setScreen('store')} onBackdrop={(backdrop) => update({ ...profile, backdrop })} />
 }

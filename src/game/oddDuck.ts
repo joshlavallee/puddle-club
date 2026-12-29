@@ -1,4 +1,4 @@
-import { BODIES, COLOURS, FACES, HATS, OUTFITS, randomLook, type CreatureLook } from './creature.ts'
+import { BODIES, COLOURS, EYEWEAR, FACES, HATS, OUTFITS, putOn, randomLook, type CreatureLook } from './creature.ts'
 import { between, pick, type Random } from './random.ts'
 import { rank, type GameRules } from './rules.ts'
 
@@ -52,8 +52,8 @@ export interface OddView {
 const SIZES: [number, number][] = [[3, 2], [3, 3], [4, 3], [4, 4], [4, 4], [5, 4], [5, 4], [5, 5], [5, 5], [5, 6]]
 /** What differs. Easy things first, small things later. */
 const EASY = ['colour', 'body', 'hat'] as const
-const HARD = ['face', 'outfit', 'hat', 'face'] as const
-const LISTS = { body: BODIES, colour: COLOURS, face: FACES, hat: HATS, outfit: OUTFITS } as const
+const HARD = ['face', 'outfit', 'hat', 'eyes'] as const
+const LISTS = { body: BODIES, colour: COLOURS, face: FACES, hat: HATS, eyes: EYEWEAR, outfit: OUTFITS } as const
 
 const lengthOf = (phase: OddPhase) => (phase === 'ready' ? READY : phase === 'look' ? LOOK_SECONDS : REVEAL)
 /** Quicker is worth more: 100 at once, down to 40 at the last moment. */
@@ -61,13 +61,16 @@ export const pointsFor = (seconds: number) => Math.round(100 - 60 * Math.min(sec
 
 function deal(state: OddState, random: Random) {
   const [columns, rows] = SIZES[Math.min(state.round, SIZES.length - 1)] ?? [5, 5]
-  const usual = randomLook(random)
   const part = pick<keyof typeof LISTS>(random, state.round < 4 ? EASY : HARD)
+  const dressed = randomLook(random)
+  // Glasses would hide the very thing to look for.
+  const usual: CreatureLook = part === 'face' ? { ...dressed, eyes: 'none' } : dressed
   const others = LISTS[part].map(({ id }) => id).filter((id) => id !== usual[part])
   state.columns = columns
   state.odd = Math.floor(random() * columns * rows)
   state.crowd = Array.from({ length: columns * rows }, () => usual)
-  state.crowd[state.odd] = { ...usual, [part]: pick(random, others) } as CreatureLook
+  const other = pick<string>(random, others)
+  state.crowd[state.odd] = part === 'hat' || part === 'eyes' || part === 'outfit' ? putOn(usual, part, other) : { ...usual, [part]: other } as CreatureLook
   for (const player of state.players) Object.assign(player, { foundAt: null, dazed: 0, spotAt: between(random, 1.6, 10.5), slipAt: random() < 0.16 ? between(random, 1, 5) : null })
 }
 const enter = (state: OddState, phase: OddPhase) => {
